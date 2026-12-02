@@ -1,0 +1,24 @@
+name: Keep KarigarPay Backend Alive 24/7
+
+on:
+  schedule:
+    # Ping every 5 minutes so Render free instance never spins down after 15m inactivity
+    - cron: "*/5 * * * *"
+  push:
+    paths:
+      - ".github/workflows/keep_alive.yml"
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping KarigarPay Render Backend
+        run: |
+          echo "Pinging https://karigarpay-backend.onrender.com/api/bot-status ..."
+          curl -fsS --retry 3 --retry-delay 10 --max-time 60 https://karigarpay-backend.onrender.com/api/bot-status
+          echo ""
+          echo "Warming database endpoint /api/weaver ..."
+          curl -fsS --retry 2 --retry-delay 5 --max-time 30 https://karigarpay-backend.onrender.com/api/weaver > /dev/null
+          echo "Backend is warm and alive (200 OK)."
