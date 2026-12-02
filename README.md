@@ -31,7 +31,7 @@ A tailored micro-credit facility enabling weavers to instantly access production
 An artisan micro-insurance portal providing instant claims for health and loom breakdown. It features the **"Monsoon Reserve"**—a specialized emergency liquidity buffer safeguarding weaver livelihoods during high-humidity monsoon periods when looms cannot operate at capacity.
 
 ### 4. 🤖 Karigar Sahayak (Multilingual AI Companion)
-An AI conversational assistant deployed directly on **Telegram** (`@KarigarPaybot`). Supports regional languages (Hindi, English, Tamil, Telugu), enabling artisans to check balances, log production, and apply for Loomloans simply by typing or sending voice messages.
+An AI conversational assistant deployed directly on **Telegram** (`@KarigarSahayak_bot`). Supports regional languages (Hindi, English, Tamil, Telugu), enabling artisans to check balances, log production, and apply for Loomloans simply by typing or sending voice messages.
 
 ---
 

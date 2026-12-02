@@ -793,7 +793,7 @@ export default function App() {
 
               <TouchableOpacity 
                 style={[styles.btn, { backgroundColor: COLORS.teal }]} 
-                onPress={() => Linking.openURL("https://t.me/KarigarPaybot")}
+                onPress={() => Linking.openURL("https://t.me/KarigarSahayak_bot")}
               >
                 <Text style={styles.btnText}>Open Karigar Sahayak on Telegram</Text>
               </TouchableOpacity>
