@@ -6,8 +6,8 @@ import sys
 import traceback
 from fastapi import FastAPI, Depends, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Literal, Optional
 from sqlalchemy.orm import Session
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -70,6 +70,7 @@ async def ensure_bot_started():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    models.seed_data()
     await ensure_bot_started()
     try:
         yield
@@ -126,17 +127,17 @@ def get_bot_status():
 
 # Pydantic schemas
 class LoanRequest(BaseModel):
-    amount: float
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
 
 class SaleSimulation(BaseModel):
-    amount: float
+    amount: float = Field(..., gt=0, allow_inf_nan=False)
     description: str
 
 class InsuranceToggle(BaseModel):
     enrolled: bool
 
 class ClaimRequest(BaseModel):
-    type: str  # "loom" or "health"
+    type: Literal["loom", "health"]
 
 def get_weaver_lci_details(db: Session, weaver_id: int = 1):
     weaver = db.query(WeaverProfile).filter(WeaverProfile.id == weaver_id).first()
