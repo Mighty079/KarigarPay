@@ -451,7 +451,7 @@ footer.reset-bar{ text-align:center; padding: 30px 0 10px; }
               <div class="wallet-card-chip"></div>
             </div>
           </div>
-          <div class="wallet-account">VA · 4218 9903 KGRP &nbsp;·&nbsp; RuPay •••• 7742</div>
+          <div class="wallet-account">VA · 4218 9903 KGRP &nbsp;·&nbsp; RuPay •••• 7742 &nbsp;|&nbsp; Monsoon Vault: <b id="monsoonBalance">₹0</b></div>
         </div>
 
         <div class="card" style="margin-top:16px;">
@@ -544,7 +544,7 @@ footer.reset-bar{ text-align:center; padding: 30px 0 10px; }
           <div class="loan-status-row"><span>Outstanding balance</span><b id="loanOutstanding">₹0</b></div>
           <div class="loan-status-row"><span>Auto-repayment split</span><b>15% of every sale</b></div>
         </div>
-        <div class="section-note">Every incoming wallet payment while a loan is active automatically splits: 15% services this loan, 85% releases to you instantly. No manual EMI, no collection call. Try it: go to Wallet → simulate a sale.</div>
+        <div class="section-note">Every incoming wallet payment automatically sweeps 5% to your Monsoon Reserve vault. While a loan is active, 15% also services this loan and 80% releases to you instantly — no manual EMI, no collection call. Try it: go to Wallet → simulate a sale.</div>
       </div>
     </div>
   </section>
@@ -728,7 +728,7 @@ const ARCHETYPES = {
 };
 
 const state = {
-  wallet: { balance: 3200, ledger: [] },
+  wallet: { balance: 3200, monsoonSavings: 0, ledger: [] },
   loan: { active:false, principal:0, outstanding:0 },
   insurance: { enrolled:false, monthsPaid:0 },
   months: ARCHETYPES.seasonal.months.slice(),
@@ -780,6 +780,7 @@ function renderStatusStrip(){
   const lci = computeLCI();
   el.innerHTML = `
     <div class="status-chip"><span class="dot" style="background:var(--moss)"></span>Wallet <b>${inr(state.wallet.balance)}</b></div>
+    <div class="status-chip"><span class="dot" style="background:var(--gold)"></span>Monsoon Vault <b>${inr(state.wallet.monsoonSavings)}</b></div>
     <div class="status-chip"><span class="dot" style="background:var(--teal)"></span>LCI <b>${lci.score}</b> · ${lci.band}</div>
     <div class="status-chip ${state.loan.active?'':'dim'}"><span class="dot" style="background:var(--red)"></span>Loom Loan ${state.loan.active? '<b>'+inr(state.loan.outstanding)+' outstanding</b>' : 'none active'}</div>
     <div class="status-chip ${state.insurance.enrolled?'':'dim'}"><span class="dot" style="background:var(--gold)"></span>Loom Suraksha ${state.insurance.enrolled? 'enrolled' : 'not enrolled'}</div>
@@ -796,6 +797,8 @@ function addLedger(label, amount, kind){
 function renderLedger(){
   const el = document.getElementById('ledgerList');
   document.getElementById('walletBalance').textContent = inr(state.wallet.balance);
+  const monsoonEl = document.getElementById('monsoonBalance');
+  if(monsoonEl) monsoonEl.textContent = inr(state.wallet.monsoonSavings);
   if(state.wallet.ledger.length===0){
     el.innerHTML = '<div class="ledger-empty">No transactions yet. Simulate a sale to get started.</div>';
     return;
@@ -828,26 +831,29 @@ function ledgerIcon(kind){
 
 function simulateSale(amount, label){
   const note = document.getElementById('repayNote');
+  const sweep = Math.round(amount * 0.05);
+  let repay = 0;
+  let repayMsg = '';
   if(state.loan.active && state.loan.outstanding > 0){
-    let repay = Math.round(amount * 0.15);
-    repay = Math.min(repay, state.loan.outstanding);
-    const weaverShare = amount - repay;
-    state.wallet.balance += weaverShare;
+    repay = Math.min(Math.round(amount * 0.15), state.loan.outstanding);
     state.loan.outstanding -= repay;
-    addLedger(label, amount, 'credit');
-    addLedger('Auto-repayment to Loom Loan (15%)', repay, 'repayment');
-    note.style.display = 'block';
-    note.textContent = `Auto-repayment fired: ${inr(repay)} routed to your Loom Loan, ${inr(weaverShare)} released to you. Outstanding is now ${inr(state.loan.outstanding)}.`;
+    repayMsg = ` ${inr(repay)} routed to Loom Loan (outstanding: ${inr(state.loan.outstanding)}).`;
     if(state.loan.outstanding <= 0){
       state.loan.active = false;
       state.loan.outstanding = 0;
-      note.textContent += ' Loan fully repaid — no more deductions.';
+      repayMsg += ' Loan fully repaid — no more deductions.';
     }
-  } else {
-    state.wallet.balance += amount;
-    addLedger(label, amount, 'credit');
-    note.style.display = 'none';
   }
+  const weaverShare = amount - repay - sweep;
+  state.wallet.balance += weaverShare;
+  state.wallet.monsoonSavings += sweep;
+  addLedger(label, amount, 'credit');
+  addLedger('Monsoon Reserve Auto-Sweep (5%)', sweep, 'insurance');
+  if(repay > 0){
+    addLedger('Auto-repayment to Loom Loan (15%)', repay, 'repayment');
+  }
+  note.style.display = 'block';
+  note.textContent = `Auto-split fired: ${inr(sweep)} swept to Monsoon Reserve.${repayMsg} ${inr(weaverShare)} released to Wallet.`;
   renderLoanView();
   renderStatusStrip();
 }
@@ -1197,7 +1203,7 @@ function recompute(){
    ============================================================ */
 function resetPrototype(){
   if(!confirm('Reset the whole prototype to its starting state?')) return;
-  state.wallet = { balance: 3200, ledger: [] };
+  state.wallet = { balance: 3200, monsoonSavings: 0, ledger: [] };
   state.loan = { active:false, principal:0, outstanding:0 };
   state.insurance = { enrolled:false, monthsPaid:0 };
   document.getElementById('insToggle').checked = false;

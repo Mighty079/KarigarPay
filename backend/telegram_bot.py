@@ -71,6 +71,7 @@ STRINGS = {
         "voice_fail": "🎙️ *Voice Note Received ({dur}s)*\n\nI couldn't transcribe the speech clearly. What action would you like to perform?",
         "unknown_nlp": "🤖 I read your request: *\"{text}\"*\n\nI can help you borrow loans (e.g. *\"loan for 5k\"*), check balance, check score, or simulate sales (e.g. *\"sale of 10000\"*).",
         "welcome": "👋 Namaste *{name}*!\nWelcome back to your **KarigarPay** Neobank Dashboard.\n\nCooperative: *{coop}*\n\nChoose an option from the menu below:",
+        "prompt_loan_amount": "🧶 *Loom Loan Application*\n\n• *Pre-approved Limit:* ₹{limit:,.2f}\n\nPlease select a loan package below or type an amount (e.g. \"loan for 5k\" or \"loan for 15000\").",
         "prompt_sale_amount": "💸 *Simulate Saree Sale*\n\nPlease specify a valid sale amount (e.g. \"sale of 10000\" or \"sale of 5k\")."
     },
     "hi": {
@@ -98,6 +99,7 @@ STRINGS = {
         "voice_fail": "🎙️ *वॉयस मैसेज प्राप्त हुआ ({dur}s)*\n\nआवाज स्पष्ट नहीं थी। आप क्या करना चाहते हैं?",
         "unknown_nlp": "🤖 आपकी पोस्ट: *\"{text}\"*",
         "welcome": "👋 नमस्ते *{name}*!\nआपके **KarigarPay** नेओबैंक डैशबोर्ड पर आपका स्वागत है।\n\nसहकारी समिति: *{coop}*\n\nनीचे दिए गए मेनू से एक विकल्प चुनें:",
+        "prompt_loan_amount": "🧶 *ऋण के लिए आवेदन करें*\n\n• *पूर्व-स्वीकृत सीमा:* ₹{limit:,.2f}\n\nकृपया नीचे से एक ऋण राशि चुनें या राशि दर्ज करें (जैसे \"5000 का लोन\" या \"loan for 5k\")।",
         "prompt_sale_amount": "💸 *बिक्री सिमुलेशन*\n\nकृपया एक सही बिक्री राशि दर्ज करें (जैसे \"10000 की बिक्री\" या \"5k की बिक्री\")."
     }
 }
@@ -238,10 +240,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
     # Logged in -> Greet normally
     db = get_db()
-    weaver = db.query(WeaverProfile).filter(WeaverProfile.id == user_weavers[user_id]).first()
-    db.close()
-    
-    txt = strings["welcome"].format(name=weaver.name, coop=weaver.cooperative_name)
+    if not db:
+        await update.message.reply_text("Database connection error.")
+        return
+    try:
+        weaver = db.query(WeaverProfile).filter(WeaverProfile.id == user_weavers[user_id]).first()
+        if not weaver:
+            user_weavers.pop(user_id, None)
+            await update.message.reply_text(strings["auth_required"], parse_mode="Markdown")
+            return
+        txt = strings["welcome"].format(name=weaver.name, coop=weaver.cooperative_name)
+    finally:
+        db.close()
+
     await update.message.reply_text(txt, reply_markup=get_main_keyboard(), parse_mode="Markdown")
 
 async def language_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -274,14 +285,14 @@ async def execute_view_all_loans(update, context):
     if not db:
         await send_message("Database connection error.")
         return
-        
-    weaver_db_id = user_weavers[user_id]
-    
-    # Active Loans
-    active_loans = db.query(ActiveLoans).filter(ActiveLoans.weaver_id == weaver_db_id, ActiveLoans.is_active == True).all()
-    # Previous Completed Loans
-    previous_loans = db.query(ActiveLoans).filter(ActiveLoans.weaver_id == weaver_db_id, ActiveLoans.is_active == False).all()
-    db.close()
+    try:
+        weaver_db_id = user_weavers[user_id]
+        # Active Loans
+        active_loans = db.query(ActiveLoans).filter(ActiveLoans.weaver_id == weaver_db_id, ActiveLoans.is_active == True).all()
+        # Previous Completed Loans
+        previous_loans = db.query(ActiveLoans).filter(ActiveLoans.weaver_id == weaver_db_id, ActiveLoans.is_active == False).all()
+    finally:
+        db.close()
     
     response = "📊 *Karigar Loans Overview*\n"
     
@@ -311,8 +322,13 @@ async def execute_apply_loan_portal(update, context):
     send_message = update.callback_query.message.reply_text if update.callback_query else update.message.reply_text
     
     db = get_db()
-    _, lci = get_weaver_and_lci_by_id(db, user_weavers[user_id])
-    db.close()
+    if not db:
+        await send_message("Database connection error.")
+        return
+    try:
+        _, lci = get_weaver_and_lci_by_id(db, user_weavers[user_id])
+    finally:
+        db.close()
     
     limit = lci["loan_limit"]
     txt = strings["apply_loan_welcome"].format(limit=limit)
@@ -326,18 +342,25 @@ async def execute_suraksha_savings_portal(update, context):
     send_message = update.callback_query.message.reply_text if update.callback_query else update.message.reply_text
     
     db = get_db()
-    weaver = db.query(WeaverProfile).filter(WeaverProfile.id == user_weavers[user_id]).first()
-    db.close()
-    
-    status_label = "Active ✅" if weaver.loom_suraksha_enrolled else "Not Enrolled ❌"
-    cover_label = "₹2,000 parametric emergency protection active" if weaver.loom_suraksha_enrolled else "No cover"
-    
+    if not db:
+        await send_message("Database connection error.")
+        return
+    try:
+        weaver = db.query(WeaverProfile).filter(WeaverProfile.id == user_weavers[user_id]).first()
+        enrolled = weaver.loom_suraksha_enrolled
+        savings = weaver.monsoon_savings_balance
+    finally:
+        db.close()
+
+    status_label = "Active ✅" if enrolled else "Not Enrolled ❌"
+    cover_label = "₹2,000 parametric emergency protection active" if enrolled else "No cover"
+
     txt = strings["suraksha_vault"].format(
-        savings=weaver.monsoon_savings_balance,
+        savings=savings,
         status=status_label,
         cover=cover_label
     )
-    await send_message(txt, reply_markup=get_suraksha_actions_inline(weaver.loom_suraksha_enrolled), parse_mode="Markdown")
+    await send_message(txt, reply_markup=get_suraksha_actions_inline(enrolled), parse_mode="Markdown")
 
 async def execute_gov_schemes_directory(update, context):
     user_id = update.effective_user.id
@@ -355,50 +378,46 @@ async def execute_loan_action(update, context, amount=None):
     send_message = update.callback_query.message.reply_text if update.callback_query else update.message.reply_text
     
     db = get_db()
-    weaver_db_id = user_weavers[user_id]
-    weaver, lci = get_weaver_and_lci_by_id(db, weaver_db_id)
-    available_limit = lci["loan_limit"]
-    
-    existing_loan = db.query(ActiveLoans).filter(ActiveLoans.weaver_id == weaver.id, ActiveLoans.is_active == True).first()
-    if existing_loan:
-        txt = strings["loan_active_err"].format(outstanding=existing_loan.outstanding_balance)
-        await send_message(txt, parse_mode="Markdown")
-        db.close()
+    if not db:
+        await send_message("Database connection error.")
         return
-        
-    if amount is None or amount <= 0:
-        txt = strings["prompt_loan_amount"].format(limit=available_limit)
-        await send_message(txt, parse_mode="Markdown")
+
+    reply_markup = None
+    try:
+        weaver_db_id = user_weavers[user_id]
+        weaver, lci = get_weaver_and_lci_by_id(db, weaver_db_id)
+        available_limit = lci["loan_limit"]
+
+        existing_loan = db.query(ActiveLoans).filter(ActiveLoans.weaver_id == weaver.id, ActiveLoans.is_active == True).first()
+        if existing_loan:
+            txt = strings["loan_active_err"].format(outstanding=existing_loan.outstanding_balance)
+        elif amount is None or amount <= 0:
+            txt = strings["prompt_loan_amount"].format(limit=available_limit)
+            reply_markup = get_loan_apply_inline(available_limit)
+        elif amount > available_limit:
+            txt = strings["loan_limit_err"].format(amount=amount, limit=available_limit)
+        else:
+            new_loan = ActiveLoans(
+                weaver_id=weaver.id,
+                principal=amount,
+                outstanding_balance=amount,
+                emi_split_percentage=15.0,
+                is_active=True
+            )
+            db.add(new_loan)
+            db.add(WalletLedger(
+                weaver_id=weaver.id,
+                type="LN",
+                amount=amount,
+                description="Loom Loan disbursed → Yarn Supplier (AI Assistant)",
+                timestamp=datetime.datetime.utcnow()
+            ))
+            db.commit()
+            txt = strings["loan_success"].format(amount=amount)
+    finally:
         db.close()
-        return
-        
-    if amount > available_limit:
-        txt = strings["loan_limit_err"].format(amount=amount, limit=available_limit)
-        await send_message(txt, parse_mode="Markdown")
-        db.close()
-        return
-        
-    new_loan = ActiveLoans(
-        weaver_id=weaver.id,
-        principal=amount,
-        outstanding_balance=amount,
-        emi_split_percentage=15.0,
-        is_active=True
-    )
-    db.add(new_loan)
-    
-    db.add(WalletLedger(
-        weaver_id=weaver.id,
-        type="LN",
-        amount=amount,
-        description=f"Loom Loan disbursed → Yarn Supplier (AI Assistant)",
-        timestamp=datetime.datetime.utcnow()
-    ))
-    db.commit()
-    db.close()
-    
-    txt = strings["loan_success"].format(amount=amount)
-    await send_message(txt, parse_mode="Markdown")
+
+    await send_message(txt, reply_markup=reply_markup, parse_mode="Markdown")
 
 async def execute_sale_action(update, context, amount=None):
     user_id = update.effective_user.id
@@ -413,48 +432,54 @@ async def execute_sale_action(update, context, amount=None):
         return
         
     db = get_db()
-    weaver_db_id = user_weavers[user_id]
-    weaver = db.query(WeaverProfile).filter(WeaverProfile.id == weaver_db_id).first()
-    sale_amount = amount
-    
-    sweep_amount = round(sale_amount * 0.05, 2)
-    
-    repay_amount = 0.0
-    active_loan = db.query(ActiveLoans).filter(ActiveLoans.weaver_id == weaver.id, ActiveLoans.is_active == True).first()
-    
-    repay_info = ""
-    if active_loan:
-        raw_repay = sale_amount * 0.15
-        repay_amount = round(min(raw_repay, active_loan.outstanding_balance), 2)
-        active_loan.outstanding_balance = round(active_loan.outstanding_balance - repay_amount, 2)
-        
-        if active_loan.outstanding_balance <= 0.0:
-            active_loan.is_active = False
-            active_loan.outstanding_balance = 0.0
-            repay_info = f"• *Loom Loan Repayment (15%):* -₹{repay_amount:,.2f} *(LOAN FULLY CLEARED!)*\n"
-        else:
-            repay_info = f"• *Loom Loan Repayment (15%):* -₹{repay_amount:,.2f} (Outstanding: ₹{active_loan.outstanding_balance:,.2f})\n"
-            
-    weaver_share = round(sale_amount - repay_amount - sweep_amount, 2)
-    weaver.wallet_balance = round(weaver.wallet_balance + weaver_share, 2)
-    weaver.monsoon_savings_balance = round(weaver.monsoon_savings_balance + sweep_amount, 2)
-    
-    db.add(WalletLedger(weaver_id=weaver.id, type="CR", amount=sale_amount, description="Cooperative Sale Payout (AI Assist)", timestamp=datetime.datetime.utcnow()))
-    db.add(WalletLedger(weaver_id=weaver.id, type="DR", amount=sweep_amount, description="Monsoon Reserve Auto-Sweep (5%)", timestamp=datetime.datetime.utcnow()))
-    if repay_amount > 0.0:
-        db.add(WalletLedger(weaver_id=weaver.id, type="DR", amount=repay_amount, description="Auto-repayment to Loom Loan (15%)", timestamp=datetime.datetime.utcnow()))
-        
-    db.commit()
-    
-    txt = strings["sale_success"].format(
-        amount=sale_amount,
-        sweep=sweep_amount,
-        repay_info=repay_info,
-        weaver_share=weaver_share,
-        wallet=weaver.wallet_balance,
-        savings=weaver.monsoon_savings_balance
-    )
-    db.close()
+    if not db:
+        await send_message("Database connection error.")
+        return
+    try:
+        weaver_db_id = user_weavers[user_id]
+        weaver = db.query(WeaverProfile).filter(WeaverProfile.id == weaver_db_id).first()
+        sale_amount = amount
+
+        sweep_amount = round(sale_amount * 0.05, 2)
+
+        repay_amount = 0.0
+        active_loan = db.query(ActiveLoans).filter(ActiveLoans.weaver_id == weaver.id, ActiveLoans.is_active == True).first()
+
+        repay_info = ""
+        if active_loan:
+            raw_repay = sale_amount * 0.15
+            repay_amount = round(min(raw_repay, active_loan.outstanding_balance), 2)
+            active_loan.outstanding_balance = round(active_loan.outstanding_balance - repay_amount, 2)
+
+            if active_loan.outstanding_balance <= 0.0:
+                active_loan.is_active = False
+                active_loan.outstanding_balance = 0.0
+                repay_info = f"• *Loom Loan Repayment (15%):* -₹{repay_amount:,.2f} *(LOAN FULLY CLEARED!)*\n"
+            else:
+                repay_info = f"• *Loom Loan Repayment (15%):* -₹{repay_amount:,.2f} (Outstanding: ₹{active_loan.outstanding_balance:,.2f})\n"
+
+        weaver_share = round(sale_amount - repay_amount - sweep_amount, 2)
+        weaver.wallet_balance = round(weaver.wallet_balance + weaver_share, 2)
+        weaver.monsoon_savings_balance = round(weaver.monsoon_savings_balance + sweep_amount, 2)
+
+        db.add(WalletLedger(weaver_id=weaver.id, type="CR", amount=sale_amount, description="Cooperative Sale Payout (AI Assist)", timestamp=datetime.datetime.utcnow()))
+        db.add(WalletLedger(weaver_id=weaver.id, type="DR", amount=sweep_amount, description="Monsoon Reserve Auto-Sweep (5%)", timestamp=datetime.datetime.utcnow()))
+        if repay_amount > 0.0:
+            db.add(WalletLedger(weaver_id=weaver.id, type="DR", amount=repay_amount, description="Auto-repayment to Loom Loan (15%)", timestamp=datetime.datetime.utcnow()))
+
+        db.commit()
+
+        txt = strings["sale_success"].format(
+            amount=sale_amount,
+            sweep=sweep_amount,
+            repay_info=repay_info,
+            weaver_share=weaver_share,
+            wallet=weaver.wallet_balance,
+            savings=weaver.monsoon_savings_balance
+        )
+    finally:
+        db.close()
+
     await send_message(txt, parse_mode="Markdown")
 
 async def execute_balance_action(update, context):
@@ -462,12 +487,17 @@ async def execute_balance_action(update, context):
     lang = user_languages.get(user_id, "en")
     strings = STRINGS.get(lang, STRINGS["en"])
     send_message = update.callback_query.message.reply_text if update.callback_query else update.message.reply_text
-    
+
     db = get_db()
-    weaver = db.query(WeaverProfile).filter(WeaverProfile.id == user_weavers[user_id]).first()
-    
-    txt = strings["balance"].format(wallet=weaver.wallet_balance, savings=weaver.monsoon_savings_balance)
-    db.close()
+    if not db:
+        await send_message("Database connection error.")
+        return
+    try:
+        weaver = db.query(WeaverProfile).filter(WeaverProfile.id == user_weavers[user_id]).first()
+        txt = strings["balance"].format(wallet=weaver.wallet_balance, savings=weaver.monsoon_savings_balance)
+    finally:
+        db.close()
+
     await send_message(txt, parse_mode="Markdown")
 
 async def execute_score_action(update, context):
@@ -475,17 +505,22 @@ async def execute_score_action(update, context):
     lang = user_languages.get(user_id, "en")
     strings = STRINGS.get(lang, STRINGS["en"])
     send_message = update.callback_query.message.reply_text if update.callback_query else update.message.reply_text
-    
+
     db = get_db()
-    weaver, lci = get_weaver_and_lci_by_id(db, user_weavers[user_id])
-    
-    txt = strings["lci_report"].format(
-        score=lci["score"],
-        band=lci["band"],
-        limit=lci["loan_limit"],
-        nudge=lci["voice_nudge"]
-    )
-    db.close()
+    if not db:
+        await send_message("Database connection error.")
+        return
+    try:
+        weaver, lci = get_weaver_and_lci_by_id(db, user_weavers[user_id])
+        txt = strings["lci_report"].format(
+            score=lci["score"],
+            band=lci["band"],
+            limit=lci["loan_limit"],
+            nudge=lci["voice_nudge"]
+        )
+    finally:
+        db.close()
+
     await send_message(txt, parse_mode="Markdown")
 
 # -------------------------------------------------------------
@@ -532,22 +567,35 @@ async def inline_callback_handler(update: Update, context: ContextTypes.DEFAULT_
         await execute_loan_menu(update, context)
     elif data == "suraksha_toggle_status":
         db = get_db()
-        weaver = db.query(WeaverProfile).filter(WeaverProfile.id == user_weavers[user_id]).first()
-        weaver.loom_suraksha_enrolled = not weaver.loom_suraksha_enrolled
-        db.commit()
-        db.close()
+        if not db:
+            await query.message.reply_text("Database connection error.")
+            return
+        try:
+            weaver = db.query(WeaverProfile).filter(WeaverProfile.id == user_weavers[user_id]).first()
+            weaver.loom_suraksha_enrolled = not weaver.loom_suraksha_enrolled
+            db.commit()
+        finally:
+            db.close()
         await execute_suraksha_savings_portal(update, context)
     elif data == "suraksha_sim_month":
         db = get_db()
-        weaver = db.query(WeaverProfile).filter(WeaverProfile.id == user_weavers[user_id]).first()
-        if not weaver.loom_suraksha_enrolled:
-            await query.message.reply_text("Please enroll in Loom Suraksha first.")
-            db.close()
+        if not db:
+            await query.message.reply_text("Database connection error.")
             return
-        weaver.wallet_balance -= 10.0
-        db.add(WalletLedger(weaver_id=weaver.id, type="DR", amount=10.0, description="Loom Suraksha monthly premium", timestamp=datetime.datetime.utcnow()))
-        db.commit()
-        db.close()
+        enrolled = True
+        try:
+            weaver = db.query(WeaverProfile).filter(WeaverProfile.id == user_weavers[user_id]).first()
+            if not weaver.loom_suraksha_enrolled:
+                enrolled = False
+            else:
+                weaver.wallet_balance = round(weaver.wallet_balance - 10.0, 2)
+                db.add(WalletLedger(weaver_id=weaver.id, type="DR", amount=10.0, description="Loom Suraksha monthly premium", timestamp=datetime.datetime.utcnow()))
+                db.commit()
+        finally:
+            db.close()
+        if not enrolled:
+            await query.message.reply_text("Please enroll in Loom Suraksha first.")
+            return
         await execute_suraksha_savings_portal(update, context)
 
 # -------------------------------------------------------------
@@ -564,23 +612,27 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         # Check if the text matches a seeded KarigarID (K-101 / K-102)
         karigar_id_clean = text.upper()
         db = get_db()
-        weaver = db.query(WeaverProfile).filter(WeaverProfile.karigar_id == karigar_id_clean).first()
-        db.close()
-        
-        if weaver:
-            # Login Success
-            user_weavers[user_id] = weaver.id
-            # Load strings in case they chose language before typing ID
-            strings = STRINGS.get(lang, STRINGS["en"])
-            success_txt = strings["login_success"].format(
-                karigar_id=weaver.karigar_id,
-                name=weaver.name,
-                coop=weaver.cooperative_name,
-                upi=weaver.upi_id
-            )
+        if not db:
+            await update.message.reply_text("Database connection error.")
+            return
+        try:
+            weaver = db.query(WeaverProfile).filter(WeaverProfile.karigar_id == karigar_id_clean).first()
+            if weaver:
+                user_weavers[user_id] = weaver.id
+                success_txt = strings["login_success"].format(
+                    karigar_id=weaver.karigar_id,
+                    name=weaver.name,
+                    coop=weaver.cooperative_name,
+                    upi=weaver.upi_id
+                )
+            else:
+                success_txt = None
+        finally:
+            db.close()
+
+        if success_txt:
             await update.message.reply_text(success_txt, reply_markup=get_main_keyboard(), parse_mode="Markdown")
         else:
-            # Login Failed
             await update.message.reply_text(strings["login_fail"], parse_mode="Markdown")
         return
         
